@@ -1,0 +1,27 @@
+
+=== TAAPSD 2026: dispatch benchmark ===
+median of 7 runs [min, max]; every report = header+body+footer
+
+Scenario A: composition fixed at compile time (3 reports x 1000000 reps)
+1. GoF (virtual dispatch)               14.64 ms   [min 14.42, max 15.53]
+2. CRTP                                 14.63 ms   [min 14.06, max 14.97]
+3. Deducing this (C++23)                14.72 ms   [min 13.93, max 14.98]
+4. tuple + fold                         13.93 ms   [min 13.74, max 14.35]
+5. variant + visit                      13.08 ms   [min 12.86, max 14.45]
+6. type erasure (AnyReport)             13.05 ms   [min 12.91, max 13.27]
+7. std::function (action)               13.05 ms   [min 12.71, max 13.18]
+
+Scenario B: composition determined at runtime (N=3000 random reports x 1000 reps, seed=42)
+1. GoF (virtual dispatch)               24.35 ms   [min 24.18, max 24.66]
+2-4. CRTP / deducing this / tuple   not expressible
+5. variant + visit                      13.55 ms   [min 13.43, max 13.72]
+6. type erasure (AnyReport)             17.79 ms   [min 17.64, max 17.96]
+7. std::function (action)               17.77 ms   [min 17.66, max 17.83]
+
+Scenario B, building the collection once (N=3000 reports: allocation + destruction, not included above), microseconds
+1. GoF (unique_ptr per object)         131.15 us
+5. variant (inline, no allocation)       3.34 us
+6. type erasure (heap per object)      119.61 us
+7. std::function (small buffer)         23.88 us
+
+(sink=3489049323)
