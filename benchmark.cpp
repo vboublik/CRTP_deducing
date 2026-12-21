@@ -195,8 +195,14 @@ namespace std_function {
 // ================================================================
 constexpr int RUNS = 7;
 
+// median with the spread of the RUNS runs (min, max)
+struct Stat {
+    double med, lo, hi;
+    operator double() const { return med; }
+};
+
 template<class F>
-double median_ms(F&& f, int reps) {
+Stat median_ms(F&& f, int reps) {
     std::vector<double> t;
     f(); // розігрів
     for (int run = 0; run < RUNS; ++run) {
@@ -206,7 +212,7 @@ double median_ms(F&& f, int reps) {
         t.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
     }
     std::sort(t.begin(), t.end());
-    return t[t.size() / 2];
+    return { t[t.size() / 2], t.front(), t.back() };
 }
 
 int main(int argc, char** argv) {
@@ -219,32 +225,32 @@ int main(int argc, char** argv) {
     gof_a.push_back(std::make_unique<gof::PdfReport>());
     gof_a.push_back(std::make_unique<gof::HtmlReport>());
     gof_a.push_back(std::make_unique<gof::CsvReport>());
-    double a_gof = median_ms([&] { for (auto& r : gof_a) r->generate(); }, REPS_A);
+    Stat a_gof = median_ms([&] { for (auto& r : gof_a) r->generate(); }, REPS_A);
 
     crtp::PdfReport cp; crtp::HtmlReport ch; crtp::CsvReport cc;
-    double a_crtp = median_ms([&] { cp.generate(); ch.generate(); cc.generate(); }, REPS_A);
+    Stat a_crtp = median_ms([&] { cp.generate(); ch.generate(); cc.generate(); }, REPS_A);
 
     deduced::PdfReport dp; deduced::HtmlReport dh; deduced::CsvReport dc;
-    double a_ded = median_ms([&] { dp.generate(); dh.generate(); dc.generate(); }, REPS_A);
+    Stat a_ded = median_ms([&] { dp.generate(); dh.generate(); dc.generate(); }, REPS_A);
 
     plain::Runner<plain::PdfReport, plain::HtmlReport, plain::CsvReport> runner;
-    double a_tuple = median_ms([&] { runner.run_all(); }, REPS_A);
+    Stat a_tuple = median_ms([&] { runner.run_all(); }, REPS_A);
 
     std::vector<plain::ReportVariant> var_a = {
         plain::PdfReport{}, plain::HtmlReport{}, plain::CsvReport{} };
-    double a_var = median_ms([&] {
+    Stat a_var = median_ms([&] {
         for (auto& r : var_a) std::visit([](auto& rep) { rep.generate(); }, r);
     }, REPS_A);
 
     std::vector<type_erasure::AnyReport> te_a;
     te_a.emplace_back(plain::PdfReport{}); te_a.emplace_back(plain::HtmlReport{}); te_a.emplace_back(plain::CsvReport{});
-    double a_te = median_ms([&] { for (auto& r : te_a) r.generate(); }, REPS_A);
+    Stat a_te = median_ms([&] { for (auto& r : te_a) r.generate(); }, REPS_A);
 
     std::vector<std_function::Action> sf_a{
         std_function::make_action(plain::PdfReport{}),
         std_function::make_action(plain::HtmlReport{}),
         std_function::make_action(plain::CsvReport{}) };
-    double a_sf = median_ms([&] { for (auto& f : sf_a) f(); }, REPS_A);
+    Stat a_sf = median_ms([&] { for (auto& f : sf_a) f(); }, REPS_A);
 
     // ------------------------------------------------------------
     // Сценарій B: склад визначається під час виконання — випадок variant.
@@ -279,12 +285,12 @@ int main(int argc, char** argv) {
                 te_b.emplace_back(plain::CsvReport{});  sf_b.push_back(std_function::make_action(plain::CsvReport{}));  break;
         }
     }
-    double b_gof = median_ms([&] { for (auto& r : gof_b) r->generate(); }, REPS_B);
-    double b_var = median_ms([&] {
+    Stat b_gof = median_ms([&] { for (auto& r : gof_b) r->generate(); }, REPS_B);
+    Stat b_var = median_ms([&] {
         for (auto& r : var_b) std::visit([](auto& rep) { rep.generate(); }, r);
     }, REPS_B);
-    double b_te = median_ms([&] { for (auto& r : te_b) r.generate(); }, REPS_B);
-    double b_sf = median_ms([&] { for (auto& f : sf_b) f(); }, REPS_B);
+    Stat b_te = median_ms([&] { for (auto& r : te_b) r.generate(); }, REPS_B);
+    Stat b_sf = median_ms([&] { for (auto& f : sf_b) f(); }, REPS_B);
 
     // ------------------------------------------------------------
     // Сценарій B, окремо: побудова колекції (виділення пам'яті).
@@ -340,26 +346,31 @@ int main(int argc, char** argv) {
             std::snprintf(buf, sizeof(buf), "%-36s %8.2f %s\n", label, v, unit);
             out << buf;
         };
+        auto rows = [&](const char* label, const Stat& v) {
+            std::snprintf(buf, sizeof(buf), "%-36s %8.2f ms   [min %.2f, max %.2f]\n",
+                          label, v.med, v.lo, v.hi);
+            out << buf;
+        };
         out << "\n=== TAAPSD 2026: dispatch benchmark ===\n";
-        out << "median of " << RUNS << " runs; every report = header+body+footer\n";
+        out << "median of " << RUNS << " runs [min, max]; every report = header+body+footer\n";
 
         out << "\nScenario A: composition fixed at compile time (3 reports x "
             << REPS_A << " reps)\n";
-        row("1. GoF (virtual dispatch)", a_gof);
-        row("2. CRTP", a_crtp);
-        row("3. Deducing this (C++23)", a_ded);
-        row("4. tuple + fold", a_tuple);
-        row("5. variant + visit", a_var);
-        row("6. type erasure (AnyReport)", a_te);
-        row("7. std::function (action)", a_sf);
+        rows("1. GoF (virtual dispatch)", a_gof);
+        rows("2. CRTP", a_crtp);
+        rows("3. Deducing this (C++23)", a_ded);
+        rows("4. tuple + fold", a_tuple);
+        rows("5. variant + visit", a_var);
+        rows("6. type erasure (AnyReport)", a_te);
+        rows("7. std::function (action)", a_sf);
 
         out << "\nScenario B: composition determined at runtime (N=" << N
             << " random reports x " << REPS_B << " reps, seed=" << seed << ")\n";
-        row("1. GoF (virtual dispatch)", b_gof);
+        rows("1. GoF (virtual dispatch)", b_gof);
         out << "2-4. CRTP / deducing this / tuple   not expressible\n";
-        row("5. variant + visit", b_var);
-        row("6. type erasure (AnyReport)", b_te);
-        row("7. std::function (action)", b_sf);
+        rows("5. variant + visit", b_var);
+        rows("6. type erasure (AnyReport)", b_te);
+        rows("7. std::function (action)", b_sf);
 
         out << "\nScenario B, building the collection once (N=" << N
             << " reports: allocation + destruction, not included above), microseconds\n";
